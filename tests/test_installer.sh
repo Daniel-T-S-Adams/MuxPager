@@ -13,6 +13,19 @@ trap cleanup EXIT
 TEST_HOME="$TEST_ROOT/home"
 mkdir -p "$TEST_HOME/.claude"
 
+# An unknown option must stop the installer before it changes anything.
+set +e
+HOME="$TEST_HOME" \
+XDG_CONFIG_HOME="$TEST_HOME/.config" \
+TMUX_AGENT_SYSTEMCTL_BIN=/bin/true \
+TMUX_AGENT_SKIP_LIVE_RELOAD=1 \
+    "$PROJECT_ROOT/install.sh" --no-such-option >/dev/null 2>&1
+UNKNOWN_OPTION_STATUS=$?
+set -e
+test "$UNKNOWN_OPTION_STATUS" -eq 2
+test ! -e "$TEST_HOME/.tmux.conf"
+test ! -e "$TEST_HOME/.config"
+
 python3 - "$TEST_HOME" "$PROJECT_ROOT" <<'PY'
 import json
 import os
@@ -158,10 +171,29 @@ assert (home / ".config/muxpager/install.json").exists()
 assert not (home / ".local/libexec/tmux-agent-console/hooks").exists()
 PY
 
+# Auto-attach is opt-in: the plain installs above must not have created a
+# shell startup file. Once chosen, the option survives a plain rerun.
+test ! -e "$TEST_HOME/.bashrc"
+HOME="$TEST_HOME" \
+XDG_CONFIG_HOME="$TEST_HOME/.config" \
+TMUX_AGENT_SYSTEMCTL_BIN=/bin/true \
+SHELL=/bin/bash \
+TMUX_AGENT_SKIP_LIVE_RELOAD=1 \
+    "$PROJECT_ROOT/install.sh" --auto-attach
+HOME="$TEST_HOME" \
+XDG_CONFIG_HOME="$TEST_HOME/.config" \
+TMUX_AGENT_SYSTEMCTL_BIN=/bin/true \
+SHELL=/bin/bash \
+TMUX_AGENT_SKIP_LIVE_RELOAD=1 \
+    "$PROJECT_ROOT/install.sh"
+test "$(grep -Fc '# >>> muxpager auto-attach >>>' "$TEST_HOME/.bashrc")" -eq 1
+grep -Fq "$PROJECT_ROOT/scripts/auto-attach.sh" "$TEST_HOME/.bashrc"
+
 HOME="$TEST_HOME" \
 XDG_CONFIG_HOME="$TEST_HOME/.config" \
 TMUX_AGENT_SYSTEMCTL_BIN=/bin/true \
     "$PROJECT_ROOT/uninstall.sh"
+test ! -e "$TEST_HOME/.bashrc"
 
 python3 - "$TEST_HOME" <<'PY'
 import json

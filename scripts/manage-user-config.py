@@ -7,7 +7,9 @@ import argparse
 import json
 import os
 from pathlib import Path
+import pwd
 import re
+import shlex
 import tempfile
 from typing import Any
 
@@ -18,6 +20,10 @@ TMUX_BEGIN = "# >>> muxpager managed configuration >>>"
 TMUX_END = "# <<< muxpager managed configuration <<<"
 LEGACY_TMUX_BEGIN = "# >>> tmux-agent-console managed configuration >>>"
 LEGACY_TMUX_END = "# <<< tmux-agent-console managed configuration <<<"
+AUTO_ATTACH_BEGIN = "# >>> muxpager auto-attach >>>"
+AUTO_ATTACH_END = "# <<< muxpager auto-attach <<<"
+AUTO_ATTACH_SCRIPT = Path("scripts") / "auto-attach.sh"
+AUTO_ATTACH_SHELLS = ("bash", "zsh")
 MANAGED_HOOK_MARKERS = (
     "/.local/libexec/muxpager/hooks/",
     "/.local/libexec/tmux-agent-console/hooks/",
@@ -83,17 +89,22 @@ def tmux_quote(value: str) -> str:
     return f'"{escaped}"'
 
 
+def strip_managed_block(content: str, begin: str, end: str, label: str) -> str:
+    while begin in content:
+        before, remainder = content.split(begin, 1)
+        if end not in remainder:
+            raise RuntimeError(f"The managed block in {label} is incomplete")
+        _, after = remainder.split(end, 1)
+        content = before.rstrip() + "\n" + after.lstrip("\n")
+    return content
+
+
 def strip_tmux_block(content: str) -> str:
     for begin, end in (
         (TMUX_BEGIN, TMUX_END),
         (LEGACY_TMUX_BEGIN, LEGACY_TMUX_END),
     ):
-        while begin in content:
-            before, remainder = content.split(begin, 1)
-            if end not in remainder:
-                raise RuntimeError("The managed block in ~/.tmux.conf is incomplete")
-            _, after = remainder.split(end, 1)
-            content = before.rstrip() + "\n" + after.lstrip("\n")
+        content = strip_managed_block(content, begin, end, "~/.tmux.conf")
     return content.rstrip()
 
 
@@ -128,6 +139,153 @@ def install_tmux(project_root: Path) -> dict[str, str]:
         "write_path": str(write_path),
         "original_kind": original_kind,
     }
+
+
+def login_shell_name() -> str:
+    shell = os.environ.get("SHELL", "")
+    if not shell:
+        try:
+            shell = pwd.getpwuid(os.getuid()).pw_shell
+        except KeyError:
+            shell = ""
+    return Path(shell).name
+
+
+def shell_startup_file() -> Path:
+    """Return the interactive startup file of the user's login shell."""
+    shell = login_shell_name()
+    if shell == "bash":
+        return home_dir() / ".bashrc"
+    if shell == "zsh":
+        zdotdir = os.environ.get("ZDOTDIR", "")
+        return (Path(zdotdir).expanduser() if zdotdir else home_dir()) / ".zshrc"
+    raise RuntimeError(
+        "Auto-attach supports "
+        + " and ".join(AUTO_ATTACH_SHELLS)
+        + f" login shells (found {shell or 'none'}). Source "
+        f"{AUTO_ATTACH_SCRIPT} from your shell's interactive startup file instead."
+    )
+
+
+def resolve_startup_file(entry_path: Path) -> tuple[Path, str]:
+    """Follow a dotfile-manager symlink so the link itself is never replaced."""
+    if entry_path.is_symlink():
+        resolved = entry_path.resolve()
+        if not resolved.exists():
+            raise RuntimeError(f"Refusing to modify broken symlink: {entry_path}")
+        return resolved, "external-symlink"
+    return entry_path, "regular" if entry_path.exists() else "missing"
+
+
+def strip_auto_attach_block(content: str, label: str) -> str:
+    stripped = strip_managed_block(content, AUTO_ATTACH_BEGIN, AUTO_ATTACH_END, label)
+    if stripped != content:
+        # Removing a block at the very top leaves the joining newline behind.
+        stripped = stripped.lstrip("\n")
+    return stripped.rstrip("\n")
+
+
+def existing_mode(path: Path, default: int) -> int:
+    try:
+        return path.stat().st_mode & 0o777
+    except OSError:
+        return default
+
+
+def check_auto_attach_target(entry_path: Path) -> None:
+    """Raise for a startup file the installer would refuse to edit."""
+    write_path, _ = resolve_startup_file(entry_path)
+    if write_path.exists():
+        strip_auto_attach_block(
+            write_path.read_text(encoding="utf-8"), str(entry_path)
+        )
+
+
+def install_auto_attach(project_root: Path, entry_path: Path) -> dict[str, Any]:
+    script = str(project_root / AUTO_ATTACH_SCRIPT)
+    if "\n" in script or "\r" in script:
+        raise RuntimeError("The project path cannot contain a newline")
+    write_path, original_kind = resolve_startup_file(entry_path)
+    existing = write_path.read_text(encoding="utf-8") if write_path.exists() else ""
+    existing = strip_auto_attach_block(existing, str(entry_path))
+    quoted = shlex.quote(script)
+    # An `if` rather than `[ -r ... ] && .` so a missing checkout does not leave
+    # a failing exit status behind as the last command of the startup file.
+    block = (
+        f"{AUTO_ATTACH_BEGIN}\n"
+        f"if [ -r {quoted} ]; then . {quoted}; fi\n"
+        f"{AUTO_ATTACH_END}"
+    )
+    combined = f"{existing}\n\n{block}\n" if existing else f"{block}\n"
+    # Shell startup files are normally world-readable; keep the mode they had.
+    atomic_write(write_path, combined, existing_mode(write_path, 0o644))
+    return {
+        "enabled": True,
+        "entry_path": str(entry_path),
+        "write_path": str(write_path),
+        "original_kind": original_kind,
+    }
+
+
+def remove_auto_attach(write_path: Path, original_kind: str) -> None:
+    if not write_path.exists():
+        return
+    original = write_path.read_text(encoding="utf-8")
+    if AUTO_ATTACH_BEGIN not in original:
+        return
+    content = strip_auto_attach_block(original, str(write_path))
+    if content:
+        atomic_write(write_path, content + "\n", existing_mode(write_path, 0o644))
+    elif original_kind == "missing":
+        write_path.unlink(missing_ok=True)
+    else:
+        atomic_write(write_path, "", existing_mode(write_path, 0o644))
+
+
+def remove_recorded_auto_attach(record: dict[str, Any]) -> None:
+    write_path = str(record.get("write_path") or "")
+    if write_path:
+        remove_auto_attach(Path(write_path), str(record.get("original_kind", "")))
+
+
+def configure_auto_attach(
+    project_root: Path, previous: dict[str, Any], choice: str
+) -> dict[str, Any]:
+    """Apply --auto-attach enable|disable|keep and return the new record."""
+    old = previous.get("auto_attach")
+    old = dict(old) if isinstance(old, dict) else {}
+    was_enabled = bool(old.get("enabled")) and bool(old.get("entry_path"))
+
+    if choice == "disable" or (choice == "keep" and not was_enabled):
+        remove_recorded_auto_attach(old)
+        if choice == "disable":
+            # Also clear a block that no install record knows about, such as
+            # one left behind after the record itself was deleted. The file
+            # existed before this run, so it is emptied rather than deleted.
+            try:
+                write_path, _ = resolve_startup_file(shell_startup_file())
+            except RuntimeError:
+                write_path = None
+            if write_path is not None:
+                remove_auto_attach(write_path, "regular")
+            print("Auto-attach: disabled")
+        return {"enabled": False}
+
+    if choice == "keep":
+        # A plain reinstall refreshes the block where it already lives instead
+        # of re-deriving the file from whichever shell runs the installer.
+        entry_path = Path(str(old["entry_path"]))
+    else:
+        entry_path = shell_startup_file()
+    record = install_auto_attach(project_root, entry_path)
+    if was_enabled and old.get("write_path") == record["write_path"]:
+        if isinstance(old.get("original_kind"), str):
+            record["original_kind"] = old["original_kind"]
+    else:
+        # The login shell changed since the last install.
+        remove_recorded_auto_attach(old)
+    print(f"Auto-attach: enabled in {record['entry_path']}")
+    return record
 
 
 def hook_is_managed(hook: Any) -> bool:
@@ -229,12 +387,16 @@ def install_hook_config(
     }
 
 
-def install(project_root: Path) -> None:
+def install(project_root: Path, auto_attach: str = "keep") -> None:
     project_root = project_root.resolve()
     previous = json_load(state_path())
     if not previous:
         previous = json_load(legacy_state_path())
-    metadata = {
+    if auto_attach == "enable":
+        # Fail before touching anything when the login shell is unsupported
+        # or its startup file cannot be edited safely.
+        check_auto_attach_target(shell_startup_file())
+    metadata: dict[str, Any] = {
         "project_root": str(project_root),
         "tmux": install_tmux(project_root),
         "codex": install_hook_config(
@@ -258,6 +420,9 @@ def install(project_root: Path) -> None:
                 and isinstance(old_section.get("original_kind"), str)
             ):
                 new_section["original_kind"] = old_section["original_kind"]
+    metadata["auto_attach"] = configure_auto_attach(
+        project_root, previous, auto_attach
+    )
     json_write(state_path(), metadata)
     legacy_state_path().unlink(missing_ok=True)
 
@@ -300,6 +465,9 @@ def uninstall() -> None:
     remove_tmux(dict(metadata.get("tmux") or {}))
     remove_hook_config(dict(metadata.get("codex") or {}))
     remove_hook_config(dict(metadata.get("claude") or {}))
+    auto_attach = metadata.get("auto_attach")
+    if isinstance(auto_attach, dict):
+        remove_recorded_auto_attach(auto_attach)
     install_record.unlink(missing_ok=True)
 
 
@@ -311,10 +479,19 @@ def main() -> int:
         type=Path,
         default=Path(__file__).resolve().parents[1],
     )
+    parser.add_argument(
+        "--auto-attach",
+        choices=("enable", "disable", "keep"),
+        default="keep",
+        help=(
+            "Open tmux automatically in new SSH terminals. 'keep' (the default) "
+            "preserves the choice made by an earlier install."
+        ),
+    )
     args = parser.parse_args()
     try:
         if args.action == "install":
-            install(args.project_root)
+            install(args.project_root, args.auto_attach)
         else:
             uninstall()
     except (OSError, RuntimeError) as exc:

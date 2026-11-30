@@ -7,6 +7,12 @@ All notable changes to MuxPager are documented here. The project uses
 
 ### Added
 
+- `./install.sh --auto-attach` opens tmux automatically in every new
+  interactive SSH terminal, including editor terminals connected over
+  Remote-SSH, through one managed block in `~/.bashrc` or `~/.zshrc`. It is
+  opt-in, remembered by later installs, skipped inside tmux and for
+  non-interactive or editor-agent shells, and removed by
+  `./install.sh --no-auto-attach` or the uninstaller.
 - `/resume [SEARCH]` in Telegram Control, with bounded closed-conversation
   selection, safe local metadata backfill, a dedicated tmux session, exact
   Codex/Claude resume syntax, and automatic reopening of the original topic.

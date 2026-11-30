@@ -9,6 +9,21 @@ scripts/doctor.sh
 It checks required commands, managed configuration, agent discovery, Telegram
 credentials, service health, and group pairing without printing secrets.
 
+## A new terminal does not open tmux
+
+Auto-attach is opt-in. Enable it and open a new terminal:
+
+```bash
+./install.sh --auto-attach
+```
+
+`scripts/doctor.sh` names the startup file that carries the managed block. The
+block is skipped on purpose inside tmux, on a local console, in a shell
+without an interactive terminal, and while `MUXPAGER_NO_AUTO_ATTACH` is set.
+Bash reads `~/.bashrc` for an SSH login only when `~/.bash_profile` or
+`~/.profile` sources it, as the default files on Ubuntu, Debian, Fedora, and
+Arch do; if you replaced those files, source `~/.bashrc` from them.
+
 ## An agent is missing
 
 ```bash

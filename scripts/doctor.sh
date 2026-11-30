@@ -53,6 +53,17 @@ for hook_file in "$HOME/.codex/hooks.json" "$HOME/.claude/settings.json"; do
     fi
 done
 
+# Auto-attach is optional, so it is only checked where a block is installed.
+for startup_file in "$HOME/.bashrc" "${ZDOTDIR:-$HOME}/.zshrc"; do
+    if grep -Fq '# >>> muxpager auto-attach >>>' "$startup_file" 2>/dev/null; then
+        if grep -Fq "$PROJECT_ROOT/scripts/auto-attach.sh" "$startup_file"; then
+            pass "$startup_file opens tmux in new SSH terminals"
+        else
+            fail "$startup_file has an auto-attach block that does not load this checkout; run ./install.sh --auto-attach"
+        fi
+    fi
+done
+
 if [ "$(readlink -f "$HOME/.local/bin/tmux-telegram-bridge" 2>/dev/null)" = \
     "$PROJECT_ROOT/telegram/bridge.py" ]; then
     pass "Telegram bridge launcher points at this checkout"
