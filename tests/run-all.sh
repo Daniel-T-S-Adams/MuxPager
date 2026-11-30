@@ -15,6 +15,7 @@ python3 -m py_compile \
     "$PROJECT_ROOT/scripts/manage-user-config.py" \
     "$PROJECT_ROOT/tests/test_no_secrets.py"
 python3 "$PROJECT_ROOT/tests/test_no_secrets.py"
+python3 -m unittest -v "$PROJECT_ROOT/tests/test_auto_attach.py"
 python3 -m unittest -v "$PROJECT_ROOT/tests/test_choice_store.py"
 python3 -m unittest -v "$PROJECT_ROOT/tests/test_manage_agent_mcp.py"
 python3 -m unittest -v "$PROJECT_ROOT/tests/test_muxpager_choice_mcp.py"
@@ -27,6 +28,7 @@ bash -n \
     "$PROJECT_ROOT/uninstall.sh" \
     "$PROJECT_ROOT/bin/muxpager-agent-list" \
     "$PROJECT_ROOT/telegram/setup.sh" \
+    "$PROJECT_ROOT/scripts/auto-attach.sh" \
     "$PROJECT_ROOT/scripts/doctor.sh" \
     "$PROJECT_ROOT/scripts/new-session-picker.sh" \
     "$PROJECT_ROOT/scripts/new-session.sh" \

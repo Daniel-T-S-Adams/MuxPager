@@ -4,6 +4,42 @@ set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SYSTEMCTL_BIN="${TMUX_AGENT_SYSTEMCTL_BIN:-systemctl}"
+AUTO_ATTACH="keep"
+
+usage() {
+    cat <<'EOF'
+Usage: ./install.sh [--auto-attach | --no-auto-attach]
+
+  --auto-attach      Open tmux automatically in every new SSH terminal by
+                     adding one managed block to ~/.bashrc or ~/.zshrc.
+  --no-auto-attach   Remove that block again.
+
+Without either option the installer keeps the choice made by the previous run;
+a first install leaves shell startup files untouched.
+EOF
+}
+
+# Reject unknown options before anything is checked or changed.
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --auto-attach)
+            AUTO_ATTACH="enable"
+            ;;
+        --no-auto-attach)
+            AUTO_ATTACH="disable"
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
 
 require_command() {
     if ! command -v "$1" >/dev/null 2>&1; then
@@ -27,7 +63,7 @@ if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
 fi
 
 python3 "$PROJECT_ROOT/scripts/manage-user-config.py" \
-    install --project-root "$PROJECT_ROOT"
+    install --project-root "$PROJECT_ROOT" --auto-attach "$AUTO_ATTACH"
 "$PROJECT_ROOT/scripts/setup-runtime-links.sh"
 python3 "$PROJECT_ROOT/scripts/manage-agent-mcp.py" install
 TMUX_AGENT_SYSTEMCTL_BIN="$SYSTEMCTL_BIN" \

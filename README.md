@@ -108,6 +108,8 @@ The installer:
 - Installs the Telegram bridge, private environment file, and systemd user
   service.
 - Starts Telegram automatically when a token is already configured.
+- Leaves your shell startup files alone unless you ask for
+  [auto-attach](#open-tmux-automatically-when-you-connect).
 
 It is idempotent: rerunning it updates paths and hooks without duplicating them.
 After the first install:
@@ -128,6 +130,27 @@ scripts/doctor.sh
 See the official [Codex hooks documentation](https://learn.chatgpt.com/docs/hooks.md)
 and [Claude Code hooks documentation](https://code.claude.com/docs/en/hooks)
 for the agent-specific hook controls.
+
+### Open tmux automatically when you connect
+
+To land in tmux every time you open a terminal on the server, opt in when
+installing:
+
+```bash
+./install.sh --auto-attach
+```
+
+This adds one managed block to `~/.bashrc`, or to `~/.zshrc` when zsh is your
+login shell. Each new interactive SSH terminal, including an editor's
+integrated terminal connected over Remote-SSH, then attaches to your most
+recently used tmux session, or starts one when none exists. Detach with
+`prefix + d` to return to an ordinary shell.
+
+Nothing happens inside tmux, on a local console, in non-interactive shells
+such as `scp` or `ssh host command`, or in shells that Cursor's agent starts
+for itself. Set `MUXPAGER_NO_AUTO_ATTACH=1` to skip it for a single shell.
+Later `./install.sh` runs keep the choice; turn it off with
+`./install.sh --no-auto-attach`.
 
 ## Connect Telegram
 
@@ -282,15 +305,16 @@ git pull
 ./install.sh
 ```
 
-To remove managed tmux configuration, agent hooks, the local agent choice-tool
-registrations, runtime links, and the Telegram service:
+To remove managed tmux configuration, agent hooks, the auto-attach block, the
+local agent choice-tool registrations, runtime links, and the Telegram service:
 
 ```bash
 ./uninstall.sh
 ```
 
 The uninstaller preserves Telegram credentials, topic state, and choice
-history. It also preserves all unrelated tmux, Codex, and Claude settings.
+history. It also preserves all unrelated tmux, shell, Codex, and Claude
+settings.
 
 The agent-status core is vendored from `samleeney/tmux-agent-status` with
 `git subtree`. Maintainers can refresh it with:

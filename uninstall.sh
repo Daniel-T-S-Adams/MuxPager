@@ -43,6 +43,6 @@ safe_remove_link \
     "$PROJECT_ROOT/plugins/tmux-agent-status/hooks"
 "$SYSTEMCTL_BIN" --user daemon-reload
 
-echo "Managed tmux, Codex, Claude, runtime links, and the Telegram service were removed."
+echo "Managed tmux, Codex, Claude, auto-attach, runtime links, and the Telegram service were removed."
 echo "Private Telegram credentials, topic state, and choice history were preserved."
 echo "Restart tmux and any agent processes to clear their existing runtime environment."
