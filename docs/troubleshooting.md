@@ -24,6 +24,29 @@ Bash reads `~/.bashrc` for an SSH login only when `~/.bash_profile` or
 `~/.profile` sources it, as the default files on Ubuntu, Debian, Fedora, and
 Arch do; if you replaced those files, source `~/.bashrc` from them.
 
+## A repository has a `.muxpager/worktrees` directory
+
+Development versions of MuxPager created a `muxpager/<session>` branch and a
+linked Git worktree under `.muxpager/worktrees/` for every `prefix + C`
+session. MuxPager no longer creates them and never removes them, because they
+can hold work. Sessions still open in one keep working.
+
+List them from the repository:
+
+```bash
+git worktree list
+```
+
+Remove one once nothing in it is needed. `git worktree remove` refuses when
+tracked files are modified or untracked files exist, but it deletes
+Git-ignored files, such as experiment output, without asking. `git branch -d`
+refuses when the branch has commits that are not merged.
+
+```bash
+git worktree remove .muxpager/worktrees/api-refactor
+git branch -d muxpager/api-refactor
+```
+
 ## An agent is missing
 
 ```bash

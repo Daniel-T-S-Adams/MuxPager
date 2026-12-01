@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
-# Create a detached tmux session from the current pane. Inside a Git checkout,
-# give the session its own branch and worktree so parallel sessions cannot
-# modify one another's working tree. Outside Git, preserve the ordinary tmux
-# behavior while starting in the source pane's exact directory.
+# Create a detached tmux session that starts in the requested directory.
+# MuxPager deliberately creates no Git branch or worktree for it: sessions
+# opened on one checkout share its working tree, and an agent that needs
+# isolation manages its own worktrees.
 
 set -uo pipefail
 
@@ -118,9 +118,9 @@ fi
 
 [ -n "$SESSION_NAME" ] || exit 0
 
-# tmux target syntax makes ':' and '.' ambiguous, while Git ref names have a
-# much larger set of edge cases. A compact portable alphabet keeps both names
-# predictable and lets the session name map cleanly to its branch/worktree.
+# tmux target syntax makes ':' and '.' ambiguous, and session names are also
+# used in status file names. A compact portable alphabet keeps both
+# predictable.
 case "$SESSION_NAME" in
     [[:alnum:]]*) ;;
     *) fail "session names must start with a letter or number" ;;
@@ -142,106 +142,8 @@ fi
 SOURCE_CWD=$(cd "$SOURCE_CWD" 2>/dev/null && pwd -P) || \
     fail "cannot access source directory: $SOURCE_CWD"
 
-create_plain_session() {
-    if ! tmux_cmd new-session -d -s "$SESSION_NAME" -c "$SOURCE_CWD"; then
-        fail "could not create tmux session '$SESSION_NAME'"
-    fi
-    notify "created session '$SESSION_NAME' in $SOURCE_CWD"
-    printf 'session=%s\ndirectory=%s\nworktree=false\n' "$SESSION_NAME" "$SOURCE_CWD"
-}
-
-# Git is optional for users who only want tmux session management.
-if ! command -v git >/dev/null 2>&1 || \
-   [ "$(git -C "$SOURCE_CWD" rev-parse --is-inside-work-tree 2>/dev/null || true)" != "true" ]; then
-    create_plain_session
-    exit 0
-fi
-
-GIT_COMMON_DIR=$(git -C "$SOURCE_CWD" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
-SOURCE_PREFIX=$(git -C "$SOURCE_CWD" rev-parse --show-prefix 2>/dev/null || true)
-START_COMMIT=$(git -C "$SOURCE_CWD" rev-parse --verify 'HEAD^{commit}' 2>/dev/null || true)
-
-[ -n "$GIT_COMMON_DIR" ] || fail "could not determine the Git common directory"
-if [ -z "$START_COMMIT" ]; then
-    fail "the repository needs an initial commit before MuxPager can create a worktree"
-fi
-
-PRIMARY_ROOT=""
-while IFS= read -r worktree_line; do
-    case "$worktree_line" in
-        'worktree '*)
-            PRIMARY_ROOT="${worktree_line#worktree }"
-            break
-            ;;
-    esac
-done < <(git -C "$SOURCE_CWD" worktree list --porcelain 2>/dev/null || true)
-[ -n "$PRIMARY_ROOT" ] && [ -d "$PRIMARY_ROOT" ] || \
-    fail "cannot access the primary Git checkout"
-PRIMARY_ROOT=$(cd "$PRIMARY_ROOT" 2>/dev/null && pwd -P) || \
-    fail "cannot resolve the primary Git checkout"
-WORKTREE_BASE="$PRIMARY_ROOT/.muxpager/worktrees"
-
-# Keep the managed worktree directory out of `git status` without touching the
-# repository's tracked .gitignore.
-EXCLUDE_FILE="$GIT_COMMON_DIR/info/exclude"
-if ! grep -Fxq '/.muxpager/' "$EXCLUDE_FILE" 2>/dev/null; then
-    mkdir -p "$(dirname "$EXCLUDE_FILE")" || fail "cannot create Git exclude directory"
-    if [ -s "$EXCLUDE_FILE" ]; then
-        printf '\n' >>"$EXCLUDE_FILE" || fail "cannot update $EXCLUDE_FILE"
-    fi
-    printf '# MuxPager-managed worktrees\n/.muxpager/\n' >>"$EXCLUDE_FILE" || \
-        fail "cannot update $EXCLUDE_FILE"
-fi
-
-mkdir -p "$WORKTREE_BASE" || fail "cannot create worktree directory: $WORKTREE_BASE"
-
-SLUG=$(printf '%s' "$SESSION_NAME" | tr '[:upper:]_' '[:lower:]-')
-BRANCH_BASE="muxpager/$SLUG"
-BRANCH_NAME="$BRANCH_BASE"
-WORKTREE_NAME="$SLUG"
-WORKTREE_PATH="$WORKTREE_BASE/$WORKTREE_NAME"
-suffix=2
-
-while git -C "$SOURCE_CWD" show-ref --verify --quiet "refs/heads/$BRANCH_NAME" 2>/dev/null || \
-      [ -e "$WORKTREE_PATH" ]; do
-    BRANCH_NAME="$BRANCH_BASE-$suffix"
-    WORKTREE_NAME="$SLUG-$suffix"
-    WORKTREE_PATH="$WORKTREE_BASE/$WORKTREE_NAME"
-    suffix=$((suffix + 1))
-done
-
-worktree_error=""
-if ! worktree_error=$(git -C "$SOURCE_CWD" worktree add --quiet \
-        -b "$BRANCH_NAME" "$WORKTREE_PATH" "$START_COMMIT" 2>&1); then
-    [ -n "$worktree_error" ] || worktree_error="unknown Git error"
-    fail "could not create worktree: $worktree_error"
-fi
-
-SESSION_CWD="$WORKTREE_PATH"
-SOURCE_PREFIX="${SOURCE_PREFIX%/}"
-if [ -n "$SOURCE_PREFIX" ]; then
-    SESSION_CWD="$WORKTREE_PATH/$SOURCE_PREFIX"
-    if ! mkdir -p "$SESSION_CWD"; then
-        git -C "$SOURCE_CWD" worktree remove --force "$WORKTREE_PATH" >/dev/null 2>&1 || true
-        git -C "$SOURCE_CWD" branch -D "$BRANCH_NAME" >/dev/null 2>&1 || true
-        fail "could not create matching subdirectory in the worktree"
-    fi
-fi
-
-if ! tmux_cmd new-session -d -s "$SESSION_NAME" -c "$SESSION_CWD"; then
-    # The worktree and branch were created by this invocation and have never
-    # hosted a session, so rolling them back cannot discard user work.
-    git -C "$SOURCE_CWD" worktree remove --force "$WORKTREE_PATH" >/dev/null 2>&1 || true
-    git -C "$SOURCE_CWD" branch -D "$BRANCH_NAME" >/dev/null 2>&1 || true
+if ! tmux_cmd new-session -d -s "$SESSION_NAME" -c "$SOURCE_CWD"; then
     fail "could not create tmux session '$SESSION_NAME'"
 fi
-
-# Session metadata is informational today and gives future cleanup/status tools
-# a reliable identity without having to infer it from directory names.
-tmux_cmd set-option -t "$SESSION_NAME:" @muxpager-worktree-path "$WORKTREE_PATH" >/dev/null 2>&1 || true
-tmux_cmd set-option -t "$SESSION_NAME:" @muxpager-worktree-branch "$BRANCH_NAME" >/dev/null 2>&1 || true
-tmux_cmd set-option -t "$SESSION_NAME:" @muxpager-worktree-source "$PRIMARY_ROOT" >/dev/null 2>&1 || true
-
-notify "created '$SESSION_NAME' on $BRANCH_NAME in $WORKTREE_PATH"
-printf 'session=%s\ndirectory=%s\nworktree=true\nbranch=%s\nworktree_path=%s\n' \
-    "$SESSION_NAME" "$SESSION_CWD" "$BRANCH_NAME" "$WORKTREE_PATH"
+notify "created session '$SESSION_NAME' in $SOURCE_CWD"
+printf 'session=%s\ndirectory=%s\n' "$SESSION_NAME" "$SOURCE_CWD"

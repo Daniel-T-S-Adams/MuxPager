@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
-# Pick any nearby Git repository, then create a named tmux session with the
-# repository-isolated worktree behavior implemented by new-session.sh.
+# Pick any nearby Git repository, then have new-session.sh start a named tmux
+# session in that repository's directory.
 
 set -uo pipefail
 
@@ -114,6 +114,7 @@ add_repository() {
 while IFS= read -r git_marker; do
     add_repository "$(dirname "$git_marker")"
 done < <(
+    # .muxpager holds per-session worktrees made by earlier MuxPager versions.
     find "$WORKSPACE_ROOT" -mindepth 1 -maxdepth 5 \
         \( -type d -name .muxpager -prune \) -o \
         \( -name .git -print -prune \) 2>/dev/null

@@ -40,8 +40,8 @@ bash -n \
 "$PROJECT_ROOT/tests/test_path_portability.sh"
 "$PROJECT_ROOT/tests/test_install_preflight.sh"
 "$PROJECT_ROOT/tests/test_installer.sh"
+"$PROJECT_ROOT/tests/test_new_session.sh"
 "$PROJECT_ROOT/tests/test_new_session_picker.sh"
-"$PROJECT_ROOT/tests/test_new_session_worktree.sh"
 
 passed=0
 failed=0

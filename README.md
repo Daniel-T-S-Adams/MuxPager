@@ -207,32 +207,25 @@ checks, notifications, and troubleshooting.
 | `prefix + o` | Focus or recreate the sidebar |
 | `prefix + N` | Jump to the next agent waiting for attention |
 | `prefix + p` | Park the current session for later |
-| `prefix + C` | Choose a repository and create an isolated named session |
+| `prefix + C` | Choose a repository and create a named session |
 
 `prefix + C` first opens an fzf list of Git repositories near the MuxPager
 checkout. Type part of a name such as `tig-swarm-demo`, press Enter, then enter
-the new tmux session name. MuxPager creates both a detached tmux session and an
-isolated Git worktree in the selected repository. A session named
-`api-refactor`, for example, starts on `muxpager/api-refactor` under that
-repository's `.muxpager/worktrees/api-refactor`. Existing branches and paths
-are never reused; MuxPager adds `-2`, `-3`, and so on instead.
+the new tmux session name. MuxPager creates a detached tmux session that starts
+in the selected repository's own directory.
 
-The worktree starts from the selected repository's committed `HEAD`.
-Uncommitted and untracked changes are intentionally not copied. `.muxpager/`
-is added to the selected repository's private `.git/info/exclude`, not its
-tracked `.gitignore`, so the primary checkout stays clean.
-
-Closing a tmux session does not delete its worktree or branch because they may
-contain uncommitted work. After saving or discarding that work, remove them
-explicitly from the primary checkout:
-
-```bash
-git worktree remove .muxpager/worktrees/api-refactor
-git branch -d muxpager/api-refactor
-```
+MuxPager does not create a Git branch or worktree for the session. Sessions
+opened on the same repository share its working tree, including uncommitted
+changes, and closing a session leaves nothing behind. An agent that should not
+touch another agent's files can create and manage its own worktree.
 
 Session names must start with a letter or number and may contain letters,
 numbers, hyphens, and underscores.
+
+Earlier development versions created a worktree per session under
+`.muxpager/worktrees/`. See
+[troubleshooting](docs/troubleshooting.md#a-repository-has-a-muxpagerworktrees-directory)
+to remove them.
 
 Inside the sidebar, select a session, window, or pane and press `p` to park or
 unpark that exact target. In the popup switcher, use `Ctrl-P`. Sending a new

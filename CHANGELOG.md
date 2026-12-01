@@ -21,8 +21,10 @@ All notable changes to MuxPager are documented here. The project uses
 - `/new [SEARCH]` in Telegram Control, with a bounded repository picker rooted
   at the service user's home (`/root` on this server), Codex/Claude selection,
   detached tmux startup, and automatic handoff to the new conversation topic.
-- `prefix + C` now provides an fzf repository picker, then creates an isolated
-  `muxpager/<session>` Git branch and linked worktree in the selected checkout.
+- `prefix + C` now provides an fzf repository picker, then starts a named tmux
+  session in the selected checkout. MuxPager creates no Git branch or worktree
+  for it; `.muxpager/worktrees/` directories made by earlier development
+  versions are left in place.
 - Single-choice questions from Codex or Claude appear as inline buttons in the
   matching Telegram topic, with durable first-answer-wins delivery back to the
   exact agent pane.
