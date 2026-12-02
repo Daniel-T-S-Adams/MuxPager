@@ -44,6 +44,22 @@ assert_pane_path() {
     assert_eq "$actual" "$expected" "$message"
 }
 
+# Everything a managed worktree would change in a repository: its commit,
+# branches, linked worktrees, pending changes, private exclude file, and the
+# directory earlier MuxPager versions created.
+repo_snapshot() {
+    local repository="$1"
+    git -C "$repository" rev-parse HEAD
+    git -C "$repository" for-each-ref --format='%(refname) %(objectname)' refs/heads
+    git -C "$repository" worktree list --porcelain
+    git -C "$repository" status --short
+    cat "$(git -C "$repository" rev-parse --path-format=absolute \
+        --git-path info/exclude)" 2>/dev/null || true
+    if [ -e "$repository/.muxpager" ]; then
+        echo "has a .muxpager directory"
+    fi
+}
+
 REPO="$TEST_ROOT/repo with spaces"
 mkdir -p "$REPO/src/api"
 git -C "$REPO" init -q
@@ -53,11 +69,20 @@ touch "$REPO/src/api/tracked.txt"
 git -C "$REPO" add src/api/tracked.txt
 git -C "$REPO" commit -qm initial
 
+# A linked worktree of the kind an agent creates for itself.
+AGENT_WORKTREE="$TEST_ROOT/agent worktree"
+git -C "$REPO" worktree add -q -b agent-task "$AGENT_WORKTREE"
+
+REPO_BEFORE="$(repo_snapshot "$REPO")"
+
 tmux_test -f /dev/null new-session -d -s origin -c "$REPO/src/api"
 SOURCE_PANE="$(tmux_test list-panes -t origin -F '#{pane_id}')"
+assert_pane_path origin \
+    "$REPO/src/api" \
+    "the source session should settle in its start directory"
 
-# Exercise the helper's backward-compatible pane-scoped handoff. The mixed-case
-# tmux name is preserved while its Git branch/path receive a portable slug.
+# Exercise the helper's backward-compatible pane-scoped handoff. The new
+# session starts in the source pane's exact directory, not at the checkout root.
 tmux_test set-option -p -t "$SOURCE_PANE" \
     @muxpager-new-session-name Feature_One
 tmux_test run-shell -b -t "$SOURCE_PANE" \
@@ -71,31 +96,13 @@ if ! tmux_test has-session -t '=Feature_One' 2>/dev/null; then
     exit 1
 fi
 
-EXPECTED_WORKTREE="$REPO/.muxpager/worktrees/feature-one"
-EXPECTED_CWD="$EXPECTED_WORKTREE/src/api"
 assert_pane_path Feature_One \
-    "$EXPECTED_CWD" \
-    "the new session should preserve the source subdirectory inside its worktree"
-assert_eq \
-    "$(git -C "$EXPECTED_WORKTREE" branch --show-current)" \
-    "muxpager/feature-one" \
-    "the worktree should use a session-specific branch"
+    "$REPO/src/api" \
+    "the new session should start in the source pane's directory"
 assert_eq \
     "$(tmux_test show-option -pqv -t "$SOURCE_PANE" @muxpager-new-session-name)" \
     "" \
     "the prompt handoff option should be consumed"
-assert_eq \
-    "$(git -C "$REPO" status --short)" \
-    "" \
-    "the managed worktree directory should not dirty the primary checkout"
-assert_eq \
-    "$(grep -Fxc '/.muxpager/' "$(git -C "$REPO" rev-parse --path-format=absolute --git-path info/exclude)")" \
-    "1" \
-    "the local exclude should contain one MuxPager entry"
-assert_eq \
-    "$(tmux_test show-option -qv -t 'Feature_One:' @muxpager-worktree-branch)" \
-    "muxpager/feature-one" \
-    "the tmux session should record its worktree branch"
 
 # The interactive prompt may be opened from a sidebar pane which is rebuilt
 # before Enter is pressed. Its session-scoped handoff must remain usable after
@@ -111,7 +118,7 @@ tmux_test set-option -t "$PROMPT_SESSION:" \
 tmux_test kill-pane -t "$STALE_PANE"
 run_new_session --source-session "$PROMPT_SESSION" >/dev/null
 assert_pane_path Session_Handoff \
-    "$REPO/.muxpager/worktrees/session-handoff/src/api" \
+    "$REPO/src/api" \
     "session handoff should survive deletion of the pane that opened the prompt"
 assert_eq \
     "$(tmux_test show-option -qv -t "$PROMPT_SESSION:" @muxpager-new-session-name)" \
@@ -122,51 +129,59 @@ assert_eq \
     "" \
     "the session-scoped cwd handoff should be consumed"
 
-# Creating from an existing linked worktree still places the new worktree under
-# the primary checkout rather than nesting managed directories recursively.
-run_new_session --name from-worktree --cwd "$EXPECTED_CWD" >/dev/null
-assert_pane_path from-worktree \
-    "$REPO/.muxpager/worktrees/from-worktree/src/api" \
-    "sessions created from worktrees should reuse the primary checkout's managed root"
+# Sessions opened on one checkout share its working tree.
+run_new_session --name second-session --cwd "$REPO" >/dev/null
+assert_pane_path second-session \
+    "$REPO" \
+    "a second session on the same checkout should start in that checkout"
 
-# Existing branches are never reused or overwritten.
-git -C "$REPO" branch muxpager/collision
-run_new_session --name collision --cwd "$REPO" >/dev/null
+# A session started inside a worktree that something else created stays in that
+# exact directory: MuxPager neither moves it nor adds a worktree of its own.
+run_new_session --name in-agent-worktree --cwd "$AGENT_WORKTREE/src/api" >/dev/null
+assert_pane_path in-agent-worktree \
+    "$AGENT_WORKTREE/src/api" \
+    "a session started inside an existing worktree should stay there"
+
 assert_eq \
-    "$(git -C "$REPO/.muxpager/worktrees/collision-2" branch --show-current)" \
-    "muxpager/collision-2" \
-    "branch collisions should receive a numeric suffix"
+    "$(repo_snapshot "$REPO")" \
+    "$REPO_BEFORE" \
+    "creating sessions must not add branches, worktrees, or files to the repository"
 
-# Non-Git directories retain normal session behavior and their exact cwd.
+# Directories outside Git work the same way.
 PLAIN_DIR="$TEST_ROOT/plain directory"
 mkdir -p "$PLAIN_DIR"
 plain_output="$(run_new_session --name plain-session --cwd "$PLAIN_DIR")"
 assert_pane_path plain-session \
     "$PLAIN_DIR" \
     "non-Git sessions should start in the requested directory"
-case "$plain_output" in
-    *'worktree=false'*) ;;
-    *) echo "Assertion failed: non-Git result should report worktree=false" >&2; exit 1 ;;
-esac
+assert_eq \
+    "$plain_output" \
+    "$(printf 'session=plain-session\ndirectory=%s' "$PLAIN_DIR")" \
+    "the helper should report the session and the directory it started in"
+
+# A repository without commits needs nothing from Git either.
+UNBORN_REPO="$TEST_ROOT/unborn"
+git -C "$TEST_ROOT" init -q "$UNBORN_REPO"
+run_new_session --name unborn-session --cwd "$UNBORN_REPO" >/dev/null
+assert_pane_path unborn-session \
+    "$UNBORN_REPO" \
+    "a repository without commits should still host a session"
 
 if run_new_session --name 'bad:name' --cwd "$REPO" >/dev/null 2>&1; then
-    echo "Assertion failed: ambiguous tmux/Git session names should be rejected" >&2
+    echo "Assertion failed: ambiguous tmux session names should be rejected" >&2
     exit 1
 fi
 if run_new_session --name Feature_One --cwd "$REPO" >/dev/null 2>&1; then
     echo "Assertion failed: duplicate tmux session names should be rejected" >&2
     exit 1
 fi
-
-UNBORN_REPO="$TEST_ROOT/unborn"
-git -C "$TEST_ROOT" init -q "$UNBORN_REPO"
-if run_new_session --name unborn-session --cwd "$UNBORN_REPO" >/dev/null 2>&1; then
-    echo "Assertion failed: an unborn repository cannot seed a worktree" >&2
+if run_new_session --name missing-directory --cwd "$TEST_ROOT/missing" >/dev/null 2>&1; then
+    echo "Assertion failed: a missing start directory should be rejected" >&2
     exit 1
 fi
-if tmux_test has-session -t '=unborn-session' 2>/dev/null; then
-    echo "Assertion failed: worktree failure must not create a shared-cwd session" >&2
+if tmux_test has-session -t '=missing-directory' 2>/dev/null; then
+    echo "Assertion failed: a rejected request must not create a session" >&2
     exit 1
 fi
 
-echo "worktree-aware session creation checks passed"
+echo "session creation checks passed"

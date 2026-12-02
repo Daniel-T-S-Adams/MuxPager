@@ -26,8 +26,9 @@ _state_pri() {
 }
 
 # Map a managed worktree path back to the equivalent directory in its primary
-# checkout. MuxPager uses .muxpager/worktrees; retain the older Claude deploy
-# layout so both kinds remain grouped beneath their parent session.
+# checkout. Earlier MuxPager versions created .muxpager/worktrees and Claude
+# uses .claude/worktrees; sessions in either remain grouped beneath their
+# parent session.
 _worktree_origin_paths() {
     local cwd="$1"
     local marker="" repo_root="" remainder="" source_cwd=""

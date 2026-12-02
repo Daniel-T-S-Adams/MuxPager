@@ -56,17 +56,24 @@ init_repo "$SOURCE_REPO"
 init_repo "$TARGET_REPO"
 init_repo "$NESTED_REPO"
 
-repository_list="$(
+list_repositories() {
     MUXPAGER_ROOT="$SOURCE_REPO" \
         "$PROJECT_ROOT/scripts/new-session-picker.sh" \
         --cwd "$SOURCE_REPO" --workspace-root "$WORKSPACE" --list
-)"
+}
+
+repository_list="$(list_repositories)"
 for expected_repo in "$SOURCE_REPO" "$TARGET_REPO" "$NESTED_REPO"; do
     if ! grep -Fxq "$expected_repo" <<<"$repository_list"; then
         echo "repository picker did not discover $expected_repo" >&2
         exit 1
     fi
 done
+
+target_branches() {
+    git -C "$TARGET_REPO" for-each-ref --format='%(refname)' refs/heads
+}
+TARGET_BRANCHES_BEFORE="$(target_branches)"
 
 tmux_test -f /dev/null new-session -d -s origin -c "$SOURCE_REPO"
 TMUX="$TMUX_SOCKET,0,0" TMUX_PANE= \
@@ -76,18 +83,9 @@ TMUX="$TMUX_SOCKET,0,0" TMUX_PANE= \
     --repo "$TARGET_REPO" \
     --name Swarm_Feature >/dev/null
 
-TARGET_WORKTREE="$TARGET_REPO/.muxpager/worktrees/swarm-feature"
-assert_eq \
-    "$(git -C "$TARGET_WORKTREE" branch --show-current)" \
-    "muxpager/swarm-feature" \
-    "an explicitly selected repository should own the new branch"
 assert_pane_path Swarm_Feature \
-    "$TARGET_WORKTREE" \
-    "the selected repository worktree should be the new session directory"
-if [ -e "$SOURCE_REPO/.muxpager" ]; then
-    echo "repository selection must not create a worktree in the starting repository" >&2
-    exit 1
-fi
+    "$TARGET_REPO" \
+    "an explicitly selected repository should be the new session directory"
 
 # Exercise the interactive selection path with a deterministic fzf stand-in.
 FAKE_BIN="$TEST_ROOT/bin"
@@ -107,13 +105,39 @@ printf 'Picker_Feature\n' | \
         "$PROJECT_ROOT/scripts/new-session-picker.sh" \
         --cwd "$SOURCE_REPO" --workspace-root "$WORKSPACE" >/dev/null
 
+assert_pane_path Picker_Feature \
+    "$TARGET_REPO" \
+    "the fzf-selected repository should be the new session directory"
+
+# Both sessions share the selected checkout. MuxPager leaves every repository
+# as it found it: no managed directory, branch, or worktree.
+for repository in "$SOURCE_REPO" "$TARGET_REPO"; do
+    if [ -e "$repository/.muxpager" ]; then
+        echo "session creation must not add a managed directory to $repository" >&2
+        exit 1
+    fi
+done
 assert_eq \
-    "$(git -C "$TARGET_REPO/.muxpager/worktrees/picker-feature" branch --show-current)" \
-    "muxpager/picker-feature" \
-    "the fzf-selected repository should own the interactive worktree"
+    "$(target_branches)" \
+    "$TARGET_BRANCHES_BEFORE" \
+    "session creation must not add a branch to the selected repository"
 assert_eq \
-    "$(printf '%s\n' "$repository_list" | grep -Fxc "$TARGET_REPO")" \
+    "$(git -C "$TARGET_REPO" worktree list --porcelain | grep -c '^worktree ')" \
+    "1" \
+    "session creation must not add a worktree to the selected repository"
+
+# A worktree an agent creates for itself belongs to its repository: the picker
+# keeps offering that repository once and never offers the worktree.
+AGENT_WORKTREE="$TARGET_REPO/.claude/worktrees/agent-task"
+git -C "$TARGET_REPO" worktree add -q -b agent-task "$AGENT_WORKTREE"
+repository_list="$(list_repositories)"
+assert_eq \
+    "$(grep -Fxc "$TARGET_REPO" <<<"$repository_list")" \
     "1" \
     "repository discovery should list each primary checkout once"
+if grep -Fxq "$AGENT_WORKTREE" <<<"$repository_list"; then
+    echo "repository discovery must not list a linked worktree as a repository" >&2
+    exit 1
+fi
 
 echo "repository-selecting session creation checks passed"
