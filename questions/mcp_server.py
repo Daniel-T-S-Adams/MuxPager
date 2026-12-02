@@ -29,11 +29,18 @@ from questions.store import (  # noqa: E402
 SERVER_NAME = "muxpager"
 SERVER_VERSION = "0.1.0"
 TOOL_NAME = "ask_choice"
+# ask_choice shows its buttons only in Telegram, and agent CLIs collapse tool
+# results, so a user reading the terminal sees no question unless the agent
+# writes it out. Every agent-facing text below therefore asks for that.
 INSTRUCTIONS = (
     "When the user must select exactly one answer from a short list, call "
     "ask_choice instead of Codex request_user_input or Claude AskUserQuestion. "
-    "After ask_choice succeeds, end the current turn. MuxPager will deliver "
-    "the selected answer as the user's next message."
+    "Always call the tool first: a question written only in your reply never "
+    "reaches the user's Telegram buttons. After ask_choice succeeds, also "
+    "repeat the question and its numbered options in your reply, because the "
+    "buttons appear only in Telegram and the user may be reading the "
+    "terminal, then end the current turn. The answer arrives as the user's "
+    "next message, either tapped in Telegram or typed in the terminal."
 )
 
 
@@ -44,9 +51,12 @@ def tool_definition() -> dict[str, Any]:
         "description": (
             "Ask the user one single-choice question through buttons in the "
             "matching MuxPager Telegram topic. Supply 2-6 options. Use this "
-            "instead of a native terminal choice picker. After this tool "
-            "succeeds, stop and wait: the selected option will arrive as the "
-            "next user message."
+            "instead of a native terminal choice picker, and instead of "
+            "asking in plain text alone. The buttons appear only in "
+            "Telegram: after this tool succeeds, also repeat the question "
+            "and its numbered options in your reply so the user can read and "
+            "answer it in the terminal, then stop and wait. The answer will "
+            "arrive as the next user message."
         ),
         "inputSchema": {
             "$schema": "http://json-schema.org/draft-07/schema#",
@@ -177,9 +187,16 @@ def create_choice(arguments: Any) -> dict[str, Any]:
     message = (
         f"Choice request {choice['id']} was queued for MuxPager.\n\n"
         f"{choice['question']}\n{option_lines}\n\n"
-        "End this turn now. Do not choose on the user's behalf and do not ask "
-        "the same question with a native terminal picker. The user's selection "
-        "will arrive as a new user message."
+        "The buttons are shown only in Telegram. The user may be reading this "
+        "conversation in the terminal instead, where this tool result is "
+        "collapsed, so finish your reply by writing out the question and "
+        "every numbered option above, descriptions included, and say that "
+        "they can tap a button in Telegram or reply here with a number. Then "
+        "end this turn. Do not choose on the user's behalf and do not ask the "
+        "same question with a native terminal picker. The answer will arrive "
+        "as a new user message: a MuxPager choice response from Telegram, or "
+        "the user's own reply typed in the terminal, where a bare number "
+        "selects that numbered option."
     )
     structured = {
         "status": "waiting_for_user",

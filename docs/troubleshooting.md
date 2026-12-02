@@ -118,6 +118,16 @@ active. Native single-choice tools are redirected to MuxPager; if an agent
 still opens a terminal picker, mention the `MuxPager ask_choice` tool explicitly
 and inspect its `/hooks` view for the managed PreToolUse hook.
 
+## A choice question does not appear in the terminal
+
+An agent that asks through `ask_choice` also writes the question and its
+numbered options in its reply, so it can be answered in tmux by typing a
+number. An agent that only says it sent the question is usually a Codex or
+Claude process started before this behavior was installed: each process keeps
+the question tool it loaded at startup. Quit that agent and start or resume the
+conversation again. Until then, answer in Telegram, or ask the agent in the
+terminal to repeat the question.
+
 ## `/new` cannot find a repository
 
 The picker lists only Git working trees beneath `TMUX_TELEGRAM_REPO_ROOT`, which

@@ -138,6 +138,13 @@ mode-`0600` request to the durable choice store, and returns immediately so the
 agent can finish its turn. The Telegram bridge publishes inline buttons in the
 matching topic.
 
+The buttons exist only in Telegram, and agent CLIs collapse tool results, so a
+user reading the terminal would otherwise see no question. The server
+instructions, the tool description, and the tool result therefore all tell the
+agent to repeat the question and its numbered options in its final message and
+then stop. That message is the terminal's copy of the question; the bridge does
+not post it to the topic while the question is active.
+
 The first accepted answer wins. A Telegram callback is bound to the configured
 user, group, topic, message, request, and option before it is saved. The bridge
 delivers the label as an ordinary next user prompt only after the pane is idle.
