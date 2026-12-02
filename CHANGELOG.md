@@ -27,7 +27,8 @@ All notable changes to MuxPager are documented here. The project uses
   versions are left in place.
 - Single-choice questions from Codex or Claude appear as inline buttons in the
   matching Telegram topic, with durable first-answer-wins delivery back to the
-  exact agent pane.
+  exact agent pane. The agent also writes each question and its numbered
+  options in its terminal reply, so it can be read and answered in tmux too.
 - A shared local MCP question tool, automatic Codex/Claude registration,
   restart-safe choice storage, and direct-tmux-answer cancellation.
 - A release-readiness fault register covering Telegram choice edge cases,

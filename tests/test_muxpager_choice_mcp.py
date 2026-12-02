@@ -31,39 +31,40 @@ class ChoiceMcpTests(unittest.TestCase):
         self.assertEqual(6, schema["properties"]["options"]["maxItems"])
         self.assertFalse(schema["additionalProperties"])
 
+    def ask_which_branch(self, temporary: str) -> dict:
+        environment = {
+            "MUXPAGER_AGENT": "claude",
+            "MUXPAGER_CHOICE_DIR": str(Path(temporary) / "choices"),
+            "MUXPAGER_STATUS_DIR": str(Path(temporary) / "status"),
+        }
+        pane = {
+            "pane_id": "%9",
+            "session": "work",
+            "window_index": "3",
+            "pane_index": "0",
+        }
+        identity = (
+            Path(environment["MUXPAGER_STATUS_DIR"])
+            / "panes"
+            / "work_%9.conversation"
+        )
+        identity.parent.mkdir(parents=True)
+        identity.write_text("claude\nclaude-session-456\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, environment, clear=False):
+            with mock.patch.object(mcp_server, "resolve_pane", return_value=pane):
+                return mcp_server.create_choice(
+                    {
+                        "question": "Which branch?",
+                        "options": [
+                            {"label": "Main", "description": "Stable"},
+                            {"label": "Feature", "description": "Newest"},
+                        ],
+                    }
+                )
+
     def test_tool_call_creates_a_durable_request_for_the_current_agent(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            environment = {
-                "MUXPAGER_AGENT": "claude",
-                "MUXPAGER_CHOICE_DIR": str(Path(temporary) / "choices"),
-                "MUXPAGER_STATUS_DIR": str(Path(temporary) / "status"),
-            }
-            pane = {
-                "pane_id": "%9",
-                "session": "work",
-                "window_index": "3",
-                "pane_index": "0",
-            }
-            identity = (
-                Path(environment["MUXPAGER_STATUS_DIR"])
-                / "panes"
-                / "work_%9.conversation"
-            )
-            identity.parent.mkdir(parents=True)
-            identity.write_text(
-                "claude\nclaude-session-456\n", encoding="utf-8"
-            )
-            with mock.patch.dict(os.environ, environment, clear=False):
-                with mock.patch.object(mcp_server, "resolve_pane", return_value=pane):
-                    result = mcp_server.create_choice(
-                        {
-                            "question": "Which branch?",
-                            "options": [
-                                {"label": "Main", "description": "Stable"},
-                                {"label": "Feature", "description": "Newest"},
-                            ],
-                        }
-                    )
+            result = self.ask_which_branch(temporary)
 
             self.assertFalse(result["isError"])
             self.assertEqual("waiting_for_user", result["structuredContent"]["status"])
@@ -73,6 +74,23 @@ class ChoiceMcpTests(unittest.TestCase):
             self.assertEqual("claude", stored["agent"])
             self.assertEqual("%9", stored["pane_id"])
             self.assertEqual("claude-session-456", stored["conversation_id"])
+
+    def test_tool_result_has_the_agent_show_the_question_in_the_terminal(self) -> None:
+        # The buttons exist only in Telegram and agent CLIs collapse tool
+        # results, so the agent's own reply is the terminal's copy of the
+        # question. The result must hand it the numbered options and say so.
+        with tempfile.TemporaryDirectory() as temporary:
+            result = self.ask_which_branch(temporary)
+
+        text = result["content"][0]["text"]
+        self.assertIn(
+            "Which branch?\n1. Main — Stable\n2. Feature — Newest\n", text
+        )
+        self.assertIn("writing out the question and every numbered option", text)
+        self.assertIn("reading this conversation in the terminal", text)
+        self.assertIn("reply here with a number", text)
+        self.assertIn("a bare number selects that numbered option", text)
+        self.assertIn("Do not choose on the user's behalf", text)
 
     def test_stdio_handshake_lists_the_tool(self) -> None:
         messages = "\n".join(
@@ -112,6 +130,21 @@ class ChoiceMcpTests(unittest.TestCase):
         )
         self.assertEqual("", result.stderr)
 
+        # Both texts an agent reads before calling the tool must keep the tool
+        # call mandatory and ask for the question to be repeated in the reply.
+        # Dropping the first makes weaker models ask in plain text only, which
+        # never produces Telegram buttons.
+        instructions = responses[0]["result"]["instructions"]
+        description = responses[1]["result"]["tools"][0]["description"]
+        for text in (instructions, description):
+            self.assertIn(
+                "repeat the question and its numbered options in your reply",
+                text,
+            )
+            self.assertIn("terminal", text)
+        self.assertIn("Always call the tool first", instructions)
+        self.assertIn("instead of asking in plain text alone", description)
+
     def test_native_choice_hooks_redirect_both_agents_to_muxpager(self) -> None:
         redirect = REPO_ROOT / "plugins/tmux-agent-status/hooks/choice-redirect.sh"
         result = subprocess.run(
@@ -126,6 +159,10 @@ class ChoiceMcpTests(unittest.TestCase):
         decision = payload["hookSpecificOutput"]
         self.assertEqual("deny", decision["permissionDecision"])
         self.assertIn("MuxPager MCP ask_choice", decision["permissionDecisionReason"])
+        self.assertIn(
+            "write the question and its numbered options in your reply",
+            decision["permissionDecisionReason"],
+        )
 
         codex = json.loads(
             (REPO_ROOT / "config/codex-hooks.json").read_text(encoding="utf-8")

@@ -90,6 +90,11 @@ same topic. Tap one button. MuxPager records the first valid tap and delivers
 the selected label to that exact conversation as its next user message. Use **Cancel**
 when none of the choices should be assumed.
 
+The buttons exist only in Telegram, so the agent also writes the question and
+its numbered options in its reply in the terminal. Answer there by typing a
+number, an option's name, or anything else you would rather say. That reply is
+not posted to the topic a second time while the buttons are active.
+
 Only one choice question can be active per agent topic. While its buttons are
 active, ordinary Telegram text is rejected so it cannot race the selection. If
 you answer directly in tmux instead, the buttons are removed and marked as
@@ -242,10 +247,12 @@ Ask me which test target to use: Unit tests or Full suite. Use the MuxPager
 single-choice question tool.
 ```
 
-Expect two Telegram buttons in that agent's topic. Tap one and confirm that the
-agent resumes with that selection. Then repeat and type an answer directly in
-tmux; the Telegram buttons should become inactive and say the question was
-answered locally.
+Expect two Telegram buttons in that agent's topic, and the same question with
+numbered options in the agent's reply in the terminal. Tap one button and
+confirm that the agent resumes with that selection. Then repeat and type `1`
+directly in tmux; the agent should continue with the first option, and the
+Telegram buttons should become inactive and say the question was answered
+locally.
 
 ## Diagnostics
 

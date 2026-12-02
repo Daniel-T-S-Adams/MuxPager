@@ -193,8 +193,10 @@ group or its agent topics if you want phone notifications.
 
 When Codex or Claude needs one answer from two to six choices, MuxPager posts
 the question as buttons in that agent's existing topic. Tap one button and the
-selection becomes the agent's next user message. This uses the same bot and
-group; no additional BotFather setup is required.
+selection becomes the agent's next user message. The agent also writes the
+question and its numbered options in its terminal reply, so you can answer
+there instead by typing a number. This uses the same bot and group; no
+additional BotFather setup is required.
 
 See [docs/telegram.md](docs/telegram.md) for lifecycle behavior, testing, privacy
 checks, notifications, and troubleshooting.
