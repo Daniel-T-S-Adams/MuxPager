@@ -5,6 +5,10 @@ private forum group; each live Codex or Claude conversation has its own topic.
 
 ## Setup
 
+To run MuxPager without Telegram, install with `./install.sh --no-telegram`;
+`./install.sh --telegram` turns it back on. See the README's
+[tmux console without Telegram](../README.md#use-the-tmux-console-without-telegram).
+
 1. Create a bot with `@BotFather` using `/newbot`.
 2. Put its token in `~/.config/tmux-telegram-bridge/env`:
 

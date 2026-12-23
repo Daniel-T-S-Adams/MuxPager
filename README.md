@@ -110,6 +110,8 @@ The installer:
 - Starts Telegram automatically when a token is already configured.
 - Leaves your shell startup files alone unless you ask for
   [auto-attach](#open-tmux-automatically-when-you-connect).
+- Leaves Telegram out entirely if you ask for
+  [the tmux console only](#use-the-tmux-console-without-telegram).
 
 It is idempotent: rerunning it updates paths and hooks without duplicating them.
 After the first install:
@@ -152,10 +154,28 @@ for itself. Set `MUXPAGER_NO_AUTO_ATTACH=1` to skip it for a single shell.
 Later `./install.sh` runs keep the choice; turn it off with
 `./install.sh --no-auto-attach`.
 
+### Use the tmux console without Telegram
+
+To keep the sidebar, switcher, and agent status but not Telegram, install with:
+
+```bash
+./install.sh --no-telegram
+```
+
+This stops and disables the Telegram bridge service and does not set it up. It
+unregisters the choice-question tool and leaves out the hooks that send a
+Codex or Claude single-choice question to it, so agents ask in the terminal as
+usual. The hooks stop queuing your local prompts for Telegram to mirror. Your
+Telegram credentials and topic state are kept. Later `./install.sh` runs keep
+the choice; turn Telegram back on with `./install.sh --telegram`. Restart
+running Codex and Claude processes afterwards: each keeps the tools it started
+with.
+
 ## Connect Telegram
 
 Telegram is part of the main workflow, but its credentials must be created by
-you and remain outside Git:
+you and remain outside Git. Skip this section if you installed with
+`--no-telegram`:
 
 1. **In Telegram:** Open `@BotFather`, run `/newbot`, and create one bot for
    this project.
