@@ -7,6 +7,12 @@ All notable changes to MuxPager are documented here. The project uses
 
 ### Added
 
+- `./install.sh --no-telegram` keeps the tmux console and agent status without
+  Telegram: it stops and disables the bridge, unregisters the choice-question
+  tool, leaves out the hooks that route single-choice questions to it, and
+  stops queuing local prompts for mirroring. Credentials and topic state are
+  kept. Later installs remember the choice, `./install.sh --telegram` restores
+  Telegram, and `scripts/doctor.sh` skips the Telegram checks while it is off.
 - `./install.sh --auto-attach` opens tmux automatically in every new
   interactive SSH terminal, including editor terminals connected over
   Remote-SSH, through one managed block in `~/.bashrc` or `~/.zshrc`. It is

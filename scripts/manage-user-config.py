@@ -30,6 +30,9 @@ MANAGED_HOOK_MARKERS = (
     "/plugins/tmux-agent-status/hooks/",
 )
 MANAGED_CLAUDE_PERMISSIONS = ("mcp__muxpager__ask_choice",)
+# Hooks that exist only for Telegram: they route a single-choice question to
+# the ask_choice tool, whose buttons appear only in Telegram.
+TELEGRAM_ONLY_HOOK_MARKERS = ("/hooks/choice-redirect.sh",)
 
 
 def home_dir() -> Path:
@@ -372,12 +375,71 @@ def merge_hook_template(
     return existing
 
 
+def without_telegram(template: dict[str, Any]) -> dict[str, Any]:
+    """Return the hook template without its Telegram-only hooks and permissions."""
+    template = json.loads(json.dumps(template))
+    hooks = template.get("hooks")
+    if isinstance(hooks, dict):
+        for event in list(hooks):
+            entries = hooks[event]
+            if not isinstance(entries, list):
+                continue
+            kept: list[Any] = []
+            for entry in entries:
+                if isinstance(entry, dict) and isinstance(entry.get("hooks"), list):
+                    entry = dict(entry)
+                    entry["hooks"] = [
+                        hook
+                        for hook in entry["hooks"]
+                        if not (
+                            isinstance(hook, dict)
+                            and any(
+                                marker in str(hook.get("command", ""))
+                                for marker in TELEGRAM_ONLY_HOOK_MARKERS
+                            )
+                        )
+                    ]
+                    if not entry["hooks"]:
+                        continue
+                kept.append(entry)
+            if kept:
+                hooks[event] = kept
+            else:
+                del hooks[event]
+    permissions = template.get("permissions")
+    if isinstance(permissions, dict) and isinstance(permissions.get("allow"), list):
+        permissions["allow"] = [
+            rule
+            for rule in permissions["allow"]
+            if rule not in MANAGED_CLAUDE_PERMISSIONS
+        ]
+        if not permissions["allow"]:
+            permissions.pop("allow")
+        if not permissions:
+            template.pop("permissions")
+    return template
+
+
+def resolve_telegram(previous: dict[str, Any], choice: str) -> bool:
+    if choice == "enable":
+        return True
+    if choice == "disable":
+        return False
+    # 'keep': the choice made by an earlier install; Telegram is on by default.
+    return previous.get("telegram") is not False
+
+
 def install_hook_config(
-    destination: Path, template_path: Path, project_root: Path
+    destination: Path,
+    template_path: Path,
+    project_root: Path,
+    telegram: bool = True,
 ) -> dict[str, str]:
     write_path, original_kind = resolve_write_path(destination, template_path)
     existing = json_load(write_path)
     template = json_load(template_path)
+    if not telegram:
+        template = without_telegram(template)
     merged = merge_hook_template(existing, template)
     json_write(write_path, merged)
     return {
@@ -387,11 +449,14 @@ def install_hook_config(
     }
 
 
-def install(project_root: Path, auto_attach: str = "keep") -> None:
+def install(
+    project_root: Path, auto_attach: str = "keep", telegram: str = "keep"
+) -> None:
     project_root = project_root.resolve()
     previous = json_load(state_path())
     if not previous:
         previous = json_load(legacy_state_path())
+    telegram_on = resolve_telegram(previous, telegram)
     if auto_attach == "enable":
         # Fail before touching anything when the login shell is unsupported
         # or its startup file cannot be edited safely.
@@ -403,12 +468,15 @@ def install(project_root: Path, auto_attach: str = "keep") -> None:
             home_dir() / ".codex" / "hooks.json",
             project_root / "config" / "codex-hooks.json",
             project_root,
+            telegram_on,
         ),
         "claude": install_hook_config(
             home_dir() / ".claude" / "settings.json",
             project_root / "config" / "claude-hooks.json",
             project_root,
+            telegram_on,
         ),
+        "telegram": telegram_on,
     }
     if previous.get("project_root") == str(project_root):
         for section in ("tmux", "codex", "claude"):
@@ -425,6 +493,11 @@ def install(project_root: Path, auto_attach: str = "keep") -> None:
     )
     json_write(state_path(), metadata)
     legacy_state_path().unlink(missing_ok=True)
+
+
+def telegram_status() -> str:
+    """Return "on" or "off" for the recorded install; "on" when none is recorded."""
+    return "off" if json_load(state_path()).get("telegram") is False else "on"
 
 
 def remove_tmux(metadata: dict[str, Any]) -> None:
@@ -473,7 +546,7 @@ def uninstall() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("install", "uninstall"))
+    parser.add_argument("action", choices=("install", "uninstall", "telegram-status"))
     parser.add_argument(
         "--project-root",
         type=Path,
@@ -488,10 +561,22 @@ def main() -> int:
             "preserves the choice made by an earlier install."
         ),
     )
+    parser.add_argument(
+        "--telegram",
+        choices=("enable", "disable", "keep"),
+        default="keep",
+        help=(
+            "Install the Telegram bridge and its choice-question routing. 'keep' "
+            "(the default) preserves the choice made by an earlier install; a "
+            "first install enables it."
+        ),
+    )
     args = parser.parse_args()
     try:
         if args.action == "install":
-            install(args.project_root, args.auto_attach)
+            install(args.project_root, args.auto_attach, args.telegram)
+        elif args.action == "telegram-status":
+            print(telegram_status())
         else:
             uninstall()
     except (OSError, RuntimeError) as exc:

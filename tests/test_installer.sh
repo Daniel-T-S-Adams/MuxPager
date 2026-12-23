@@ -189,6 +189,90 @@ TMUX_AGENT_SKIP_LIVE_RELOAD=1 \
 test "$(grep -Fc '# >>> muxpager auto-attach >>>' "$TEST_HOME/.bashrc")" -eq 1
 grep -Fq "$PROJECT_ROOT/scripts/auto-attach.sh" "$TEST_HOME/.bashrc"
 
+# --no-telegram keeps the tmux console and its status hooks, leaves out the
+# hooks and permission that exist only for Telegram's choice buttons, and stops
+# the bridge instead of setting it up. A plain rerun keeps that choice, and
+# --telegram restores everything.
+SYSTEMCTL_LOG="$TEST_ROOT/systemctl.log"
+FAKE_SYSTEMCTL="$TEST_ROOT/fake-systemctl"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s"\n' "$SYSTEMCTL_LOG" \
+    >"$FAKE_SYSTEMCTL"
+chmod +x "$FAKE_SYSTEMCTL"
+
+run_install() {
+    : >"$SYSTEMCTL_LOG"
+    HOME="$TEST_HOME" \
+    XDG_CONFIG_HOME="$TEST_HOME/.config" \
+    TMUX_AGENT_SYSTEMCTL_BIN="$FAKE_SYSTEMCTL" \
+    SHELL=/bin/bash \
+    TMUX_AGENT_SKIP_LIVE_RELOAD=1 \
+        "$PROJECT_ROOT/install.sh" "$@" >"$TEST_ROOT/install.out"
+}
+
+check_telegram() {
+    python3 - "$TEST_HOME" "$1" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+home = Path(sys.argv[1])
+telegram_on = sys.argv[2] == "on"
+
+
+def commands(payload):
+    return [
+        hook.get("command", "")
+        for entries in payload.get("hooks", {}).values()
+        for entry in entries
+        for hook in entry.get("hooks", [])
+    ]
+
+
+codex = json.loads((home / ".codex/hooks.json").read_text(encoding="utf-8"))
+claude = json.loads((home / ".claude/settings.json").read_text(encoding="utf-8"))
+for payload, expected in ((codex, 6), (claude, 7)):
+    managed = [c for c in commands(payload) if "/.local/libexec/muxpager/hooks/" in c]
+    redirects = [c for c in managed if "choice-redirect.sh" in c]
+    assert len(managed) == (expected if telegram_on else expected - 1), managed
+    assert len(redirects) == (1 if telegram_on else 0), redirects
+assert "printf unrelated-hook" in commands(claude)
+assert "WebFetch(domain:example.com)" in claude["permissions"]["allow"]
+assert ("mcp__muxpager__ask_choice" in claude["permissions"]["allow"]) == telegram_on
+record = json.loads((home / ".config/muxpager/install.json").read_text(encoding="utf-8"))
+assert record["telegram"] is telegram_on
+# Credentials and the runtime links stay either way.
+assert (home / ".config/tmux-telegram-bridge/env").exists()
+assert (home / ".local/bin/tmux-telegram-bridge").exists()
+PY
+    test "$(HOME="$TEST_HOME" XDG_CONFIG_HOME="$TEST_HOME/.config" \
+        python3 "$PROJECT_ROOT/scripts/manage-user-config.py" telegram-status)" = "$1"
+}
+
+run_install --no-telegram
+check_telegram off
+grep -Fxq -- '--user disable --now tmux-telegram-bridge.service' "$SYSTEMCTL_LOG"
+if grep -Eq -- '(^| )(enable|restart|daemon-reload)( |$)' "$SYSTEMCTL_LOG"; then
+    echo "--no-telegram must not set up or start the bridge" >&2
+    exit 1
+fi
+grep -Fq 'Telegram: off' "$TEST_ROOT/install.out"
+
+run_install
+check_telegram off
+if grep -Eq -- '(^| )(enable|restart|daemon-reload)( |$)' "$SYSTEMCTL_LOG"; then
+    echo "a plain rerun must keep Telegram off" >&2
+    exit 1
+fi
+
+run_install --telegram
+check_telegram on
+grep -Fxq -- '--user daemon-reload' "$SYSTEMCTL_LOG"
+if grep -Fq -- 'disable' "$SYSTEMCTL_LOG"; then
+    echo "--telegram must not disable the bridge" >&2
+    exit 1
+fi
+test -L "$TEST_HOME/.config/systemd/user/tmux-telegram-bridge.service"
+
 HOME="$TEST_HOME" \
 XDG_CONFIG_HOME="$TEST_HOME/.config" \
 TMUX_AGENT_SYSTEMCTL_BIN=/bin/true \

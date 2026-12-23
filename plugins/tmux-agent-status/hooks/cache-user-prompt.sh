@@ -3,7 +3,8 @@
 # Queue exact prompts submitted directly in Codex or Claude so the Telegram
 # bridge can mirror the local side of the conversation. Prompts injected by the
 # bridge carry a short-lived marker and are skipped because their original
-# Telegram message is already present in the topic.
+# Telegram message is already present in the topic. Nothing is queued when
+# MuxPager was installed with --no-telegram: no bridge would ever collect it.
 
 cache_local_user_prompt() {
     local hook_json="$1"
@@ -18,6 +19,7 @@ cache_local_user_prompt() {
 
     local legacy_prompt_dir="$PANE_DIR/${tmux_session}_${tmux_pane}.prompts"
     local telegram_marker="$PANE_DIR/${tmux_session}_${tmux_pane}.telegram-prompt"
+    local install_record="${XDG_CONFIG_HOME:-$HOME/.config}/muxpager/install.json"
     printf '%s' "$hook_json" | python3 -c '
 import hashlib
 import json
@@ -31,6 +33,13 @@ pane_dir = Path(sys.argv[1])
 legacy_prompt_dir = Path(sys.argv[2])
 telegram_marker = Path(sys.argv[3])
 agent = sys.argv[4]
+install_record = Path(sys.argv[5])
+try:
+    install = json.loads(install_record.read_text(encoding="utf-8"))
+except (OSError, json.JSONDecodeError):
+    install = None
+if isinstance(install, dict) and install.get("telegram") is False:
+    raise SystemExit(0)
 try:
     payload = json.load(sys.stdin)
 except (json.JSONDecodeError, OSError):
@@ -82,6 +91,6 @@ try:
     os.replace(temporary, target)
 finally:
     temporary.unlink(missing_ok=True)
-' "$PANE_DIR" "$legacy_prompt_dir" "$telegram_marker" "$agent" \
+' "$PANE_DIR" "$legacy_prompt_dir" "$telegram_marker" "$agent" "$install_record" \
         >/dev/null 2>&1 || true
 }

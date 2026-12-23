@@ -64,24 +64,33 @@ for startup_file in "$HOME/.bashrc" "${ZDOTDIR:-$HOME}/.zshrc"; do
     fi
 done
 
-if [ "$(readlink -f "$HOME/.local/bin/tmux-telegram-bridge" 2>/dev/null)" = \
-    "$PROJECT_ROOT/telegram/bridge.py" ]; then
-    pass "Telegram bridge launcher points at this checkout"
-else
-    fail "Telegram bridge launcher is missing or points elsewhere"
-fi
+TELEGRAM_STATUS="$(python3 "$PROJECT_ROOT/scripts/manage-user-config.py" telegram-status 2>/dev/null || echo on)"
 
-if [ "$(readlink -f "$HOME/.local/bin/muxpager-choice-server" 2>/dev/null)" = \
-    "$PROJECT_ROOT/questions/mcp_server.py" ]; then
-    pass "choice-question server points at this checkout"
-else
-    fail "choice-question server is missing or points elsewhere"
-fi
+if [ "$TELEGRAM_STATUS" = "on" ]; then
+    if [ "$(readlink -f "$HOME/.local/bin/tmux-telegram-bridge" 2>/dev/null)" = \
+        "$PROJECT_ROOT/telegram/bridge.py" ]; then
+        pass "Telegram bridge launcher points at this checkout"
+    else
+        fail "Telegram bridge launcher is missing or points elsewhere"
+    fi
 
-if python3 "$PROJECT_ROOT/scripts/manage-agent-mcp.py" check >/dev/null 2>&1; then
-    pass "MuxPager choice questions are registered with installed agents"
+    if [ "$(readlink -f "$HOME/.local/bin/muxpager-choice-server" 2>/dev/null)" = \
+        "$PROJECT_ROOT/questions/mcp_server.py" ]; then
+        pass "choice-question server points at this checkout"
+    else
+        fail "choice-question server is missing or points elsewhere"
+    fi
+
+    if python3 "$PROJECT_ROOT/scripts/manage-agent-mcp.py" check >/dev/null 2>&1; then
+        pass "MuxPager choice questions are registered with installed agents"
+    else
+        fail "MuxPager choice questions are not registered correctly"
+    fi
 else
-    fail "MuxPager choice questions are not registered correctly"
+    pass "Telegram is off (installed with --no-telegram); its checks are skipped"
+    if systemctl --user is-active --quiet tmux-telegram-bridge.service 2>/dev/null; then
+        fail "Telegram is off but the bridge service is still active; run ./install.sh --no-telegram"
+    fi
 fi
 
 if tmux list-sessions >/dev/null 2>&1; then
@@ -103,20 +112,23 @@ else
     warn "no tmux server is running; live configuration and pane discovery were not checked"
 fi
 
-ENV_FILE="$CONFIG_HOME/tmux-telegram-bridge/env"
-if grep -Eq '^TMUX_TELEGRAM_BOT_TOKEN=[^[:space:]].*$' "$ENV_FILE" 2>/dev/null; then
-    pass "Telegram bot token is configured"
-    if systemctl --user is-active --quiet tmux-telegram-bridge.service; then
-        pass "Telegram bridge service is active"
+# A bot token, a running service and a paired group are expected only when
+# Telegram is on.
+if [ "$TELEGRAM_STATUS" = "on" ]; then
+    ENV_FILE="$CONFIG_HOME/tmux-telegram-bridge/env"
+    if grep -Eq '^TMUX_TELEGRAM_BOT_TOKEN=[^[:space:]].*$' "$ENV_FILE" 2>/dev/null; then
+        pass "Telegram bot token is configured"
+        if systemctl --user is-active --quiet tmux-telegram-bridge.service; then
+            pass "Telegram bridge service is active"
+        else
+            fail "Telegram token is configured but the bridge service is not active"
+        fi
     else
-        fail "Telegram token is configured but the bridge service is not active"
+        warn "Telegram bot token is not configured yet"
     fi
-else
-    warn "Telegram bot token is not configured yet"
-fi
 
-STATE_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/tmux-telegram-bridge/state.json"
-if python3 - "$STATE_FILE" <<'PY' >/dev/null 2>&1
+    STATE_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/tmux-telegram-bridge/state.json"
+    if python3 - "$STATE_FILE" <<'PY' >/dev/null 2>&1
 import json
 import sys
 from pathlib import Path
@@ -125,10 +137,11 @@ path = Path(sys.argv[1])
 payload = json.loads(path.read_text(encoding="utf-8"))
 raise SystemExit(0 if isinstance(payload.get("group_chat_id"), int) else 1)
 PY
-then
-    pass "private Telegram topic group is paired"
-else
-    warn "private Telegram topic group has not been paired with /setup"
+    then
+        pass "private Telegram topic group is paired"
+    else
+        warn "private Telegram topic group has not been paired with /setup"
+    fi
 fi
 
 if [ "$FAILURES" -eq 0 ]; then
